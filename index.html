@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
 <meta name="theme-color" content="#0f5c6e">
 <link rel="apple-touch-icon" href="icon-192.png">
 <title>ورشة الصيانة</title>
@@ -29,14 +30,17 @@ label{display:block;margin-top:10px;color:var(--mute);font-size:14px}
 dialog{max-width:96vw;background:var(--card);color:var(--ink);border:0;border-radius:8px}
 dialog img{max-width:90vw;max-height:80vh;display:block}
 #msg{font-weight:bold;min-height:1.6em}
+#backup-reminder{background:#fff7d6;border:1px solid #f59e0b;border-radius:8px;padding:8px;margin-top:8px}
+#backup-reminder[hidden]{display:none}
 #print{display:none}
+#print svg{display:block;width:220px;height:220px;margin:16px auto}
 .news-ticker{width:100%;background:#1e293b;color:#f8fafc;overflow:hidden;padding:10px 0;direction:rtl;font-family:Arial,Tahoma,sans-serif;font-size:16px;font-weight:bold;border-bottom:2px solid #f59e0b}
 .ticker-track{display:flex;width:max-content;animation:ticker-move 22s linear infinite}
 .news-ticker:hover .ticker-track,.news-ticker:focus-within .ticker-track{animation-play-state:paused}
 .ticker-item{white-space:nowrap;padding-inline-end:60px}
 @keyframes ticker-move{0%{transform:translateX(0)}100%{transform:translateX(50%)}}
 @media(prefers-reduced-motion:reduce){.ticker-track{animation:none}}
-@media print{header,main,dialog{display:none}#print{display:block;color:#000;background:#fff;padding:10px}}
+@media print{.news-ticker,header,main,dialog{display:none}#print{display:block;color:#000;background:#fff;padding:10px}}
 </style>
 </head>
 <body>
@@ -50,7 +54,7 @@ dialog img{max-width:90vw;max-height:80vh;display:block}
     </div>
   </div>
 </div>
-<header><h1>ورشة الصيانة</h1><nav id="nav"></nav><div id="msg" role="status"></div><small id="file"></small></header>
+<header><h1>ورشة الصيانة</h1><div id="backup-reminder" hidden></div><nav id="nav"></nav><div id="msg" role="status"></div><small id="file"></small></header>
 <main id="view"></main>
 <dialog id="zoom"><img alt="صورة الجهاز"><form method="dialog"><button id="del" type="button">حذف الصورة</button> <button>إغلاق</button></form></dialog>
 <div id="print"></div>
@@ -59,7 +63,7 @@ const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const ST=['تحت الفحص','منتظر موافقة العميل','منتظر قطع غيار','جاهز','مرفوض','تم التسليم'];
 const today=()=>new Date().toLocaleDateString('en-CA');
-let db,all=[],jobs=[],photos=[],cur=null,q='',filter='';
+let db,all=[],jobs=[],photos=[],cur=null,q='',filter='',qrTarget='';
 const say=t=>{$('#msg').textContent=t};
 const tx=m=>db.transaction('jobs',m).objectStore('jobs');
 const req=r=>new Promise((ok,no)=>{r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
@@ -69,7 +73,8 @@ const kv=m=>db.transaction('kv',m).objectStore('kv');
 const state=t=>{$('#file').textContent=t};
 async function allowed(){const o={mode:'readwrite'};return !!dir&&(await dir.queryPermission(o)=='granted'||await dir.requestPermission(o)=='granted')}
 async function auto(){if(!dir)return state('الحفظ في ملف غير مفعّل (من "التقرير والنسخ").');
- try{if(!await allowed())throw 0;const h=await dir.getFileHandle(shop+'.json',{create:true}),w=await h.createWritable();await w.write(JSON.stringify(all));await w.close();state('اتحفظ في '+dir.name+' / '+shop+'.json')}catch(e){state('⚠️ الملف لم يتحدّث. اضغط "حفظ في الملف الآن" من "التقرير والنسخ".')}}
+ try{if(!await allowed())throw 0;const h=await dir.getFileHandle(shop+'.json',{create:true}),w=await h.createWritable();await w.write(JSON.stringify(all));await w.close();state('اتحفظ في '+dir.name+' / '+shop+'.json')}catch(e){state('⚠️ الملف لم يتحدّث. اضغط "حفظ في الملف الآن" من "التقرير والنسخ".');return}
+ try{await req(kv('readwrite').put(new Date().toISOString(),'backupAt'));await refreshBackupReminder()}catch(e){state('تم تحديث الملف، لكن تعذر تحديث تذكير النسخة الاحتياطية.')}}
 async function merge(list){let n=0;for(const j of list){if(!j.id||!j.no)continue;const old=any(j.id);if(!old||j.updated>old.updated){await req(tx('readwrite').put(j));n++}}await load();return n}
 async function connect(){if(!window.showDirectoryPicker)return say('المتصفح ده لا يدعم الحفظ في فولدر. استخدم "تنزيل نسخة احتياطية".');
  try{const d=await showDirectoryPicker({mode:'readwrite'});
@@ -105,8 +110,8 @@ function add(){const j=cur||{};photos=[...(j.photos||[])];
  $('#name').onchange=e=>{const c=of('cust').find(c=>norm(c.name)==norm(e.target.value));if(c){$('#phone').value=c.phone||'';$('#addr').value=c.addr||''}};
  $('#phone').onchange=e=>{const c=of('cust').find(c=>c.phone&&norm(c.phone)==norm(e.target.value));if(c){$('#name').value=c.name;$('#addr').value=c.addr||''}};
  thumbs()}
-function thumbs(){$('#ph').innerHTML=photos.map((p,i)=>`<figure><img src="${esc(p)}" alt="صورة ${i+1}" onclick="zoom(this.src)"><button onclick="photos.splice(${i},1);thumbs()">حذف</button></figure>`).join('')}
-function zoom(src,id){$('#zoom img').src=src;const d=$('#del');d.hidden=!id;d.onclick=async()=>{const j={...any(id)};for(const k of ['photos','workPhotos','outPhotos'])if(j[k])j[k]=j[k].filter(p=>p!=src);await save(j);$('#zoom').close();cards()};$('#zoom').showModal()}
+function thumbs(){$('#ph').innerHTML=photos.map((p,i)=>`<figure><img src="${esc(p)}" alt="صورة ${i+1}" onclick="zoom(this.src)"><button onclick="if(confirm('هل تريد حذف هذه الصورة؟')){photos.splice(${i},1);thumbs()}">حذف</button></figure>`).join('')}
+function zoom(src,id){$('#zoom img').src=src;const d=$('#del');d.hidden=!id;d.onclick=async()=>{if(!confirm('هل تريد حذف هذه الصورة نهائيًا من سجل الجهاز؟'))return;const j={...any(id)};for(const k of ['photos','workPhotos','outPhotos'])if(j[k])j[k]=j[k].filter(p=>p!=src);if(await save(j)){$('#zoom').close();cards()}};$('#zoom').showModal()}
 async function shrink(f){const b=await createImageBitmap(f),r=Math.min(1,1200/Math.max(b.width,b.height)),c=document.createElement('canvas');c.width=b.width*r;c.height=b.height*r;c.getContext('2d').drawImage(b,0,0,c.width,c.height);return c.toDataURL('image/jpeg',.7)}
 async function pick(el){for(const f of el.files){try{photos.push(await shrink(f))}catch(e){say('تعذر فتح إحدى الصور.')}}el.value='';thumbs()}
 async function addWork(id,el){const a=[];for(const f of el.files){try{a.push(await shrink(f))}catch(e){say('تعذر فتح إحدى الصور.')}}const j=any(id);await save({...j,workPhotos:[...(j.workPhotos||[]),...a]});cards()}
@@ -117,6 +122,7 @@ async function store(){const v=id=>$('#'+id).value.trim();
  const j=cur?{...cur}:{id:uid(),no:nextNo(jobs),date:today(),status:ST[0]};
  for(const k of ['name','phone','addr','dev','brand','serial','fault','cond','est','dep','due'])j[k]=v(k);
  j.photos=photos;j.code=code(j);
+ if(cur&&['name','phone','addr','dev','brand','serial','fault','cond','est','dep','due'].some(k=>String(j[k]??'')!==String(cur[k]??''))&&!confirm('تم تعديل بيانات مهمة للجهاز. هل تريد حفظ التغييرات؟'))return;
  if(await save(j)){await ensureCust(j);warned='';go('list');say('تم الحفظ. رقم '+j.no+' | كود '+j.code)}}
 
 const K={eng:['المهندسون والاستشارات الهندسية',[['name','اسم المهندس'],['phone','التليفون','tel'],['addr','العنوان'],['social','صفحات التواصل (روابط)']]],
@@ -135,18 +141,19 @@ async function saveRec(k){const r=edit?{...edit}:{id:uid(),kind:k,no:nextNo(of(k
  if(!r.name)return say('اكتب الاسم.');
  const dup=k!='used'&&of(k).find(x=>x.id!=r.id&&(norm(x.name)==norm(r.name)&&(!r.phone||!x.phone||norm(x.phone)==norm(r.phone))||r.phone&&norm(x.phone)==norm(r.phone)));
  if(dup)return say('مسجل قبل كده باسم "'+dup.name+'". عدّل السجل الموجود.');
+ if(edit&&K[k][1].some(([i])=>String(r[i]??'')!==String(edit[i]??''))&&!confirm('تم تعديل بيانات هذا السجل. هل تريد حفظ التغييرات؟'))return;
  if(await save(r)){recs(k);say('تم الحفظ')}}
 
 let arc=false;
 function list(){arc=false;screen()}
 function arch(){arc=true;screen()}
-function screen(){filter='';$('#view').innerHTML=`<h2>${arc?'السجلات والأرشيف':'أجهزة الورشة'}</h2><div class="row"><input id="q" placeholder="بحث بالاسم أو التليفون أو الرقم أو الكود" value="${esc(q)}" oninput="q=this.value;cards()">${arc?'':`<select aria-label="الحالة" onchange="filter=this.value;cards()"><option value="">كل الحالات</option>${ST.slice(0,5).map(s=>`<option>${s}</option>`).join('')}</select>`}</div><div id="cards"></div>`;cards()}
-function cards(){if(!$('#cards'))return;const r=jobs.filter(j=>!!j.outDate==arc&&(!filter||j.status==filter)&&norm([j.no,code(j),j.name,j.phone,j.dev,j.serial].join(' ')).includes(norm(q)));
- $('#cards').innerHTML=r.map(j=>{const id=esc(j.id),late=!j.outDate&&j.due&&j.due<today();return `<div class="job"><b>#${j.no} ${esc(j.dev)} ${esc(j.brand)}</b><div>${code(j)}</div><div>${esc(j.name)} ${esc(j.phone)}</div><div>${esc(j.fault)}</div><small>استلام: ${j.date}${late?' | ⚠️ متأخر':''}${j.outDate?' | تسليم: '+j.outDate:''}</small>
+function screen(){filter='';$('#view').innerHTML=`<h2>${arc?'السجلات والأرشيف':'أجهزة الورشة'}</h2><div class="row"><input id="q" placeholder="بحث بالاسم أو التليفون أو الرقم أو الكود" value="${esc(q)}" oninput="qrTarget='';q=this.value;cards()">${arc?'':`<select aria-label="الحالة" onchange="filter=this.value;cards()"><option value="">كل الحالات</option>${ST.slice(0,5).map(s=>`<option>${s}</option>`).join('')}</select>`}</div><div id="cards"></div>`;cards()}
+function cards(){if(!$('#cards'))return;const r=jobs.filter(j=>!!j.outDate==arc&&(!qrTarget||j.id==qrTarget)&&(!filter||j.status==filter)&&norm([j.no,code(j),j.name,j.phone,j.dev,j.serial].join(' ')).includes(norm(q)));
+ $('#cards').innerHTML=r.map(j=>{const id=esc(j.id),late=!j.outDate&&j.due&&j.due<today();return `<div class="job" id="job-${id}"><b>#${j.no} ${esc(j.dev)} ${esc(j.brand)}</b><div>${code(j)}</div><div>${esc(j.name)} ${esc(j.phone)}</div><div>${esc(j.fault)}</div><small>استلام: ${j.date}${late?' | ⚠️ متأخر':''}${j.outDate?' | تسليم: '+j.outDate:''}</small>
  ${[['photos','الاستلام'],['workPhotos','الصيانة'],['outPhotos','التسليم']].map(([k,t])=>j[k]?.length?`<div><small>صور ${t}</small><div class="ph">${j[k].map(p=>`<img src="${esc(p)}" alt="صور ${t}" onclick="zoom(this.src,'${id}')">`).join('')}</div></div>`:'').join('')}
  <label>إضافة صور أثناء الصيانة<input type="file" accept="image/*" multiple onchange="addWork('${id}',this)"></label>
  <div class="row">${j.outDate?'':`<select aria-label="حالة الجهاز" onchange="setSt('${id}',this.value)">${ST.slice(0,5).map(s=>`<option ${s==j.status?'selected':''}>${s}</option>`).join('')}</select><button class="go" onclick="act('out','${id}')">تسليم</button><button onclick="act('add','${id}')">تعديل</button>`}
- <button onclick="act('dlog','${id}')">سجل الجهاز (${(j.log||[]).length})</button><button onclick="act('ask','${id}')">طلب مساعدة / نشر العطل</button><button onclick="receipt('${id}')">${j.outDate?'طباعة الفاتورة':'طباعة إيصال'}</button><button onclick="wa('${id}')">واتساب</button><button onclick="newFor('${id}')">جهاز آخر لنفس العميل</button></div></div>`}).join('')||'<p>لا توجد أجهزة هنا.</p>'}
+ <button onclick="act('dlog','${id}')">سجل الجهاز (${(j.log||[]).length})</button><button onclick="act('ask','${id}')">طلب مساعدة / نشر العطل</button><button onclick="receipt('${id}')">${j.outDate?'طباعة الفاتورة':'طباعة إيصال'}</button><button onclick="printQr('${id}')">طباعة QR</button><button onclick="wa('${id}')">واتساب</button>${j.status=='جاهز'&&!j.outDate?`<button onclick="wa('${id}',true)">إبلاغ العميل بجاهزية الجهاز</button>`:''}<button onclick="newFor('${id}')">جهاز آخر لنفس العميل</button></div></div>`}).join('')||'<p>لا توجد أجهزة هنا.</p>'}
 const find=id=>jobs.find(j=>j.id==id);
 const act=(p,id)=>go(p,find(id));
 async function setSt(id,s){await save({...find(id),status:s});cards()}
@@ -162,12 +169,46 @@ async function deliver(){const j={...cur,paid:(+cur.dep||0)+(+$('#paid').value||
  if(await save(j)){for(const i of j.items){const x=any(i.id);await save({...x,qty:(+x.qty||0)-i.qty})}go('arch');say('تم تسليم الجهاز #'+j.no)}}
 
 const text=j=>`${shop}\n${j.outDate?'فاتورة':'إيصال'} جهاز رقم: ${j.no}\nالكود: ${code(j)}\nالعميل: ${j.name}\nالجهاز: ${j.dev} ${j.brand}\nالمسلسل: ${j.serial}\nالعطل: ${j.fault}\nالحالة والملحقات: ${j.cond}\nتاريخ الاستلام: ${j.date}\nالعربون: ${j.dep||0}\n`+(j.outDate?`تاريخ الفاتورة: ${j.outDate}\n${(j.items||[]).map(i=>i.name+' × '+i.qty+' = '+i.qty*i.sell+'\n').join('')}${j.partsText?j.partsText+'\n':''}الإجمالي: ${j.total}\nالضمان: ${j.war} يوم`:`التكلفة التقديرية: ${j.est||'بعد الفحص'}\nحالة الصيانة: ${j.status}`);
+function qrMultiply(x,y){let z=0;for(let i=7;i>=0;i--){z=(z<<1)^((z>>>7)*0x11d);z^=((y>>>i)&1)*x}return z}
+function qrDivisor(degree){const a=Array(degree).fill(0);a[degree-1]=1;let root=1;for(let i=0;i<degree;i++){for(let j=0;j<degree;j++){a[j]=qrMultiply(a[j],root);if(j+1<degree)a[j]^=a[j+1]}root=qrMultiply(root,2)}return a}
+function qrRemainder(data,divisor){const a=Array(divisor.length).fill(0);for(const b of data){const factor=b^a.shift();a.push(0);for(let i=0;i<a.length;i++)a[i]^=qrMultiply(divisor[i],factor)}return a}
+function qrCode(text){
+ const bytes=Array.from(new TextEncoder().encode(text));if(bytes.length>106)throw Error('رابط QR أطول من السعة المسموحة.');
+ const bits=[],put=(n,count)=>{for(let i=count-1;i>=0;i--)bits.push((n>>>i)&1)};
+ put(4,4);put(bytes.length,8);for(const b of bytes)put(b,8);
+ for(let i=0;i<Math.min(4,864-bits.length);i++)bits.push(0);while(bits.length%8)bits.push(0);
+ const data=[];for(let i=0;i<bits.length;i+=8)data.push(bits.slice(i,i+8).reduce((a,b)=>(a<<1)|b,0));
+ for(let pad=0;data.length<108;pad++)data.push(pad%2?0x11:0xec);
+ const blocks=Array.from({length:4},(_,i)=>data.slice(i*27,(i+1)*27)),divisor=qrDivisor(16),ecc=blocks.map(b=>qrRemainder(b,divisor)),codewords=[];
+ for(let i=0;i<27;i++)for(const b of blocks)codewords.push(b[i]);
+ for(let i=0;i<16;i++)for(const b of ecc)codewords.push(b[i]);
+ const size=41,m=Array.from({length:size},()=>Array(size).fill(false)),fixed=Array.from({length:size},()=>Array(size).fill(false));
+ const fn=(r,c,d)=>{m[r][c]=d;fixed[r][c]=true};
+ const finder=(top,left)=>{for(let dy=-1;dy<=7;dy++)for(let dx=-1;dx<=7;dx++){const r=top+dy,c=left+dx;if(r>=0&&r<size&&c>=0&&c<size){const d=Math.max(Math.abs(dx-3),Math.abs(dy-3));fn(r,c,d!=2&&d!=4)}}};
+ finder(0,0);finder(0,size-7);finder(size-7,0);
+ for(const [r,c] of [[6,34],[34,6],[34,34]])if(!fixed[r][c])for(let dy=-2;dy<=2;dy++)for(let dx=-2;dx<=2;dx++)fn(r+dy,c+dx,Math.max(Math.abs(dx),Math.abs(dy))!=1);
+ for(let i=0;i<size;i++){if(!fixed[6][i])fn(6,i,i%2==0);if(!fixed[i][6])fn(i,6,i%2==0)}
+ const formatData=0,mask=0;let rem=formatData<<10;for(let i=0;i<10;i++)rem=(rem<<1)^((rem>>>9)*0x537);const fmt=((formatData<<10)|rem)^0x5412;
+ for(let i=0;i<=5;i++)fn(i,8,((fmt>>>i)&1)!=0);fn(7,8,((fmt>>>6)&1)!=0);fn(8,8,((fmt>>>7)&1)!=0);fn(8,7,((fmt>>>8)&1)!=0);
+ for(let i=9;i<15;i++)fn(8,14-i,((fmt>>>i)&1)!=0);
+ for(let i=0;i<8;i++)fn(8,size-1-i,((fmt>>>i)&1)!=0);
+ for(let i=8;i<15;i++)fn(size-15+i,8,((fmt>>>i)&1)!=0);
+ fn(size-8,8,true);
+ let bit=0,up=true;for(let right=size-1;right>=1;right-=2){if(right==6)right=5;for(let v=0;v<size;v++){const r=up?size-1-v:v;for(let j=0;j<2;j++){const c=right-j;if(!fixed[r][c]){const value=bit<codewords.length*8?((codewords[bit>>>3]>>>(7-(bit&7)))&1):0;m[r][c]=(value^((r+c)%2==0?1:0))!=0;bit++}}}up=!up}
+ return m
+}
+function qrSvg(j){const url=new URL(location.href);url.search='';url.hash='i='+encodeURIComponent(j.id);const matrix=qrCode(url.href),path=[];for(let r=0;r<matrix.length;r++)for(let c=0;c<matrix.length;c++)if(matrix[r][c])path.push(`M${c+4} ${r+4}h1v1h-1z`);return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 49 49" role="img" aria-label="رمز QR للجهاز ${j.no}"><rect width="49" height="49" fill="#fff"/><path fill="#14272e" d="${path.join('')}"/></svg>`}
+function printQr(id){const j=find(id);try{$('#print').innerHTML=`<div style="text-align:center;direction:rtl;font:16px Tahoma"><h2>${esc(shop)}</h2><p>سجل الجهاز رقم ${j.no} — ${esc(j.dev)} ${esc(j.brand)}</p>${qrSvg(j)}<p>يفتح الرمز السجل على جهاز سبق حفظ بياناته عليه.</p></div>`;print()}catch(e){say('تعذر إنشاء رمز QR. تأكد من طول الرابط.')}}
 function receipt(id){$('#print').innerHTML=`<pre style="font:16px/1.8 Tahoma;white-space:pre-wrap">${esc(text(find(id)))}\n\nتوقيع العميل: ..............</pre>`;print()}
-function wa(id){const j=find(id);let p=(j.phone||'').replace(/[٠-٩]/g,d=>'٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/\D/g,'');if(!p)return say('لا يوجد رقم تليفون.');if(p.startsWith('01'))p='2'+p;open('https://wa.me/'+p+'?text='+encodeURIComponent(text(j)))}
+function readyText(j){return `السلام عليكم ${j.name||''}، جهازك ${j.dev||''} جاهز للاستلام من ${shop}. رقم الجهاز: ${j.no} (${code(j)}). نتشرف بخدمتكم.`}
+function wa(id,ready=false){const j=find(id);let p=(j.phone||'').replace(/[٠-٩]/g,d=>'٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/\D/g,'');if(!p)return say('لا يوجد رقم تليفون.');if(p.startsWith('01'))p='2'+p;open('https://wa.me/'+p+'?text='+encodeURIComponent(ready?readyText(j):text(j)))}
 
-function rep(){const m=today().slice(0,7),d=jobs.filter(j=>(j.outDate||'').startsWith(m)),sum=k=>d.reduce((a,j)=>a+(+j[k]||0),0);
- $('#view').innerHTML=`<div class="job">أجهزة في الورشة: ${jobs.filter(j=>!j.outDate).length}<br>تم تسليمها هذا الشهر: ${d.length}<br>الإيراد: ${sum('total')}<br>قطع الغيار: ${sum('partsCost')}<br><b>الصافي: ${sum('total')-sum('partsCost')}</b></div><p>احفظ نسخة احتياطية كل يوم. ولنقل البيانات لجهاز تاني، نزّل النسخة وافتحها هناك.</p><label for="shop">اسم الورشة (وهو اسم الملف)</label><input id="shop" value="${esc(shop)}" onchange="rename(this.value)"><div class="row"><button class="go" onclick="connect()">اختيار فولدر الحفظ التلقائي</button><button onclick="auto()">حفظ في الملف الآن</button></div><br><button onclick="backup()">تنزيل نسخة احتياطية</button><label for="imp">استرجاع أو دمج نسخة</label><input id="imp" type="file" accept=".json" onchange="restore(this.files[0])">`}
-function backup(){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(all)],{type:'application/json'}));a.download='ورشة-'+today()+'.json';a.click()}
+async function rep(){const m=today().slice(0,7),d=jobs.filter(j=>(j.outDate||'').startsWith(m)),sum=k=>d.reduce((a,j)=>a+(+j[k]||0),0);
+ await refreshBackupReminder();
+ $('#view').innerHTML=`<div class="job">أجهزة في الورشة: ${jobs.filter(j=>!j.outDate).length}<br>تم تسليمها هذا الشهر: ${d.length}<br>الإيراد: ${sum('total')}<br>قطع الغيار: ${sum('partsCost')}<br><b>الصافي: ${sum('total')-sum('partsCost')}</b></div><p>تذكير: نزّل نسخة احتياطية بانتظام؛ بيانات العملاء محفوظة على هذا الجهاز.</p><label for="shop">اسم الورشة (وهو اسم الملف)</label><input id="shop" value="${esc(shop)}" onchange="rename(this.value)"><div class="row"><button class="go" onclick="connect()">اختيار فولدر الحفظ التلقائي</button><button onclick="auto()">حفظ في الملف الآن</button></div><br><button onclick="backup()">تنزيل نسخة احتياطية الآن</button><label for="imp">استرجاع أو دمج نسخة</label><input id="imp" type="file" accept=".json" onchange="restore(this.files[0])">`}
+async function refreshBackupReminder(){const el=$('#backup-reminder');if(!el)return;try{const last=await req(kv('readonly').get('backupAt')),time=Date.parse(last||'');const due=!Number.isFinite(time)||Date.now()-time>7*24*60*60*1000;el.hidden=!due;el.innerHTML=due?`⚠️ لم تُنزّل نسخة احتياطية خلال آخر 7 أيام. البيانات محفوظة على هذا الجهاز فقط. <button onclick="go('rep')">النسخ الاحتياطي</button>`:''}catch(e){el.hidden=false;el.textContent='تعذر التحقق من موعد النسخ الاحتياطي. افتح "التقرير" لتنزيل نسخة.';say('تعذر قراءة حالة النسخ الاحتياطي.')}}
+async function backup(){const a=document.createElement('a'),url=URL.createObjectURL(new Blob([JSON.stringify(all)],{type:'application/json'}));a.href=url;a.download='ورشة-'+today()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+ try{await req(kv('readwrite').put(new Date().toISOString(),'backupAt'));await refreshBackupReminder();say('تم تنزيل النسخة الاحتياطية.')}catch(e){say('تم تنزيل النسخة، لكن تعذر تسجيل تاريخها. احفظها في مكان آمن.')}}
 async function restore(f){try{const n=await merge(JSON.parse(await f.text()));await auto();rep();say('تم استرجاع '+n+' جهاز')}catch(e){say('الملف غير صالح.')}}
 
 function warnings(){const a=[],t=today(),n=new Date();n.setDate(n.getDate()+1);const tm=n.toLocaleDateString('en-CA');
@@ -226,7 +267,7 @@ async function sharePost(){const text=post(),files=photos.map((u,i)=>new File([U
 function waPost(){let p=norm($('#eng').value).replace(/\D/g,'');if(!p)return say('سجل مهندس برقم تليفونه من "استشارات هندسية".');if(p.startsWith('01'))p='2'+p;open('https://wa.me/'+p+'?text='+encodeURIComponent(post()));keep()}
 const o=indexedDB.open('repairShop',2);
 o.onupgradeneeded=()=>{const d=o.result;if(!d.objectStoreNames.contains('jobs'))d.createObjectStore('jobs',{keyPath:'id'});if(!d.objectStoreNames.contains('kv'))d.createObjectStore('kv')};
-o.onsuccess=async()=>{db=o.result;await load();shop=await req(kv('readonly').get('shop'))||shop;dir=await req(kv('readonly').get('dir'))||null;$('h1').textContent=shop;for(const j of [...jobs])await ensureCust(j);go('add');state(dir?'الحفظ التلقائي في فولدر: '+dir.name:'اختر فولدر الحفظ من "التقرير والنسخ".')};
+o.onsuccess=async()=>{db=o.result;await load();shop=await req(kv('readonly').get('shop'))||shop;dir=await req(kv('readonly').get('dir'))||null;$('h1').textContent=shop;for(const j of [...jobs])await ensureCust(j);await refreshBackupReminder();const qrId=new URLSearchParams(location.hash.slice(1)).get('i'),qrJob=qrId&&jobs.find(j=>j.id==qrId);if(qrId){qrTarget=qrJob?.id||qrId;q=qrJob?String(qrJob.no):'';go('list');if(qrJob)say('تم فتح سجل الجهاز رقم '+qrJob.no);else say('هذا الرمز يفتح السجل فقط على جهاز سبق حفظ بياناته عليه.')}else go('add');state(dir?'الحفظ التلقائي في فولدر: '+dir.name:'اختر فولدر الحفظ من "التقرير والنسخ".')};
 o.onerror=()=>say('المتصفح لا يسمح بحفظ البيانات. افتح الملف في كروم.');
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
 navigator.storage?.persist?.();
