@@ -30,10 +30,26 @@ dialog{max-width:96vw;background:var(--card);color:var(--ink);border:0;border-ra
 dialog img{max-width:90vw;max-height:80vh;display:block}
 #msg{font-weight:bold;min-height:1.6em}
 #print{display:none}
+.news-ticker{width:100%;background:#1e293b;color:#f8fafc;overflow:hidden;padding:10px 0;direction:rtl;font-family:Arial,Tahoma,sans-serif;font-size:16px;font-weight:bold;border-bottom:2px solid #f59e0b}
+.ticker-track{display:flex;width:max-content;animation:ticker-move 22s linear infinite}
+.news-ticker:hover .ticker-track,.news-ticker:focus-within .ticker-track{animation-play-state:paused}
+.ticker-item{white-space:nowrap;padding-inline-end:60px}
+@keyframes ticker-move{0%{transform:translateX(0)}100%{transform:translateX(50%)}}
+@media(prefers-reduced-motion:reduce){.ticker-track{animation:none}}
 @media print{header,main,dialog{display:none}#print{display:block;color:#000;background:#fff;padding:10px}}
 </style>
 </head>
 <body>
+<div class="news-ticker" role="region" aria-label="إعلانات ورشة الصيانة">
+  <div class="ticker-track">
+    <div class="ticker-item">
+      أهلاً بكم في تطبيق ورشة الصيانة ✦ تنفيذ وبرمجة السيد متولى ✦ للتواصل والواتساب: 01115197980 ✦ نتمنى لكم دوام التوفيق والنجاح ✦ نسألكم الدعاء في ظهر الغيب
+    </div>
+    <div class="ticker-item" aria-hidden="true">
+      أهلاً بكم في تطبيق ورشة الصيانة ✦ تنفيذ وبرمجة السيد متولى ✦ للتواصل والواتساب: 01115197980 ✦ نتمنى لكم دوام التوفيق والنجاح ✦ نسألكم الدعاء في ظهر الغيب
+    </div>
+  </div>
+</div>
 <header><h1>ورشة الصيانة</h1><nav id="nav"></nav><div id="msg" role="status"></div><small id="file"></small></header>
 <main id="view"></main>
 <dialog id="zoom"><img alt="صورة الجهاز"><form method="dialog"><button id="del" type="button">حذف الصورة</button> <button>إغلاق</button></form></dialog>
